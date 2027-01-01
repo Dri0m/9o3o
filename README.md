@@ -9,3 +9,5 @@ This is an experimental web frontend for the [Flashpoint Archive](https://flashp
 3. Run `deno run -A main.js`
 
 The website will be served from `http://127.0.0.1:8995`.
+
+Unity games are played by 9o3o-emu-unity-web-player, which is loaded from the address in `emuServer` (see `data/defaultConfig.json`). To pin a build, replace `latest` with its Git commit in `data/platforms.json`.

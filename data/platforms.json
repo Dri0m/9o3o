@@ -33,5 +33,18 @@
 		"extensions": [
 			".x3d"
 		]
+	},
+	{
+		"name": "Unity",
+		"icon": "Unity.png",
+		"player": "9o3o-emu-unity-web-player",
+		"emu": {
+			"name": "unity-web-player",
+			"script": "unity-web-player/latest/unity-web-player.js"
+		},
+		"extensions": [
+			".unity3d",
+			".htm"
+		]
 	}
 ]

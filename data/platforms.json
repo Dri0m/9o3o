@@ -5,6 +5,9 @@
 		"player": "Ruffle",
 		"extensions": [
 			".swf"
+		],
+		"exactExtensions": [
+			".spl"
 		]
 	},
 	{

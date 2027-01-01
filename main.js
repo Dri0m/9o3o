@@ -157,7 +157,7 @@ async function serverHandler(request, info) {
 
 			// Check if the platform is supported by name or a launch command contains a supported file extension
 			const isNamedPlatform = supportedPlatforms.some(platform => platform.emu && platform.name == entry.primaryPlatform);
-			const isSupported = launchCommand => isNamedPlatform || supportedExts.some(ext => launchCommand.toLowerCase().includes(ext));
+			const isSupported = launchCommand => isNamedPlatform || extPlatforms.some(platform => hasExtension(platform, launchCommand));
 
 			// Sort game data from latest to oldest
 			const sortedGameData = entry.gameData.toSorted((a, b) => new Date(b.dateAdded).getTime() - new Date(a.dateAdded).getTime());
@@ -483,6 +483,14 @@ async function serverHandler(request, info) {
 	}
 };
 
+// Check if a launch command or path contains one of the file extensions of a platform
+// Exact extensions have to be at the end of a file name, since they are also found elsewhere (e.g. .spl in www.splashworks.com)
+function hasExtension(platform, text) {
+	text = text.toLowerCase();
+	return platform.extensions.some(ext => text.includes(ext))
+		|| (platform.exactExtensions ?? []).some(ext => text.split(ext).slice(1).some(rest => !/^[a-z\d]/.test(rest)));
+}
+
 // Display error page
 function serverError(error) {
 	const [badRequest, notFound] = [error instanceof BadRequestError, error instanceof NotFoundError];
@@ -553,12 +561,21 @@ function initGlobals() {
 		version.update(Deno.readFileSync(`static/${name}`));
 	globalThis.staticVersion = version.digest('hex').substring(0, 10);
 
-	globalThis.supportedExts = supportedPlatforms.filter(platform => !platform.emu).flatMap(platform => platform.extensions);
+	globalThis.extPlatforms = supportedPlatforms.filter(platform => !platform.emu);
 
 	// Build search filter for supported entries
 	globalThis.supportedFilter = newSubfilter();
-	supportedFilter.whitelist.launchCommand = supportedExts;
+	supportedFilter.whitelist.launchCommand = extPlatforms.flatMap(platform => platform.extensions);
 	supportedFilter.matchAny = true;
+	for (const platform of extPlatforms.filter(platform => platform.exactExtensions)) {
+		// The library can only search for text anywhere in the launch command, so narrow it down to entries of the platform
+		const exactFilter = newSubfilter();
+		exactFilter.whitelist.launchCommand = platform.exactExtensions;
+		exactFilter.exactWhitelist.platforms = [platform.name];
+		// It can also exclude a single text, which leaves out the only other match (www.sploder.com)
+		exactFilter.blacklist.launchCommand = ['.sploder'];
+		supportedFilter.subfilters.push(exactFilter);
+	}
 	for (const platform of emuPlatforms) {
 		// These can only be played if they have a zip
 		const platformFilter = newSubfilter();

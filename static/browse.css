@@ -162,6 +162,7 @@ body {
 .thumbnail {
 	height: 128px;
 	margin-bottom: 8px;
+	position: relative;
 	align-self: stretch;
 
 	background-color: #0004;
@@ -177,6 +178,17 @@ body {
 	font-size: 32px;
 	text-shadow: 0 0 4px #000;
 	content: '\1F51E';
+}
+.platform {
+	width: 28px;
+	height: 28px;
+	position: absolute;
+	right: 4px;
+	bottom: 4px;
+
+	object-fit: contain;
+	object-position: bottom right;
+	filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 2px #000);
 }
 .title {
 	word-break: break-word;

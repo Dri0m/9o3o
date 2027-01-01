@@ -1,6 +1,7 @@
 [
 	{
 		"name": "Flash",
+		"icon": "Flash.png",
 		"player": "Ruffle",
 		"extensions": [
 			".swf"
@@ -8,6 +9,7 @@
 	},
 	{
 		"name": "Shockwave",
+		"icon": "Shockwave.png",
 		"player": "DirPlayer",
 		"extensions": [
 			".dcr",
@@ -17,6 +19,7 @@
 	},
 	{
 		"name": "VRML",
+		"icon": "VRML.png",
 		"player": "X_ITE",
 		"extensions": [
 			".wrl",
@@ -25,6 +28,7 @@
 	},
 	{
 		"name": "X3D",
+		"icon": "X3D.png",
 		"player": "X_ITE",
 		"extensions": [
 			".x3d"

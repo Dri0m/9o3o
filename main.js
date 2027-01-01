@@ -364,12 +364,16 @@ async function serverHandler(request, info) {
 						tagCounts[tag] = 1;
 				}
 
+				// Only supported platforms have an icon
+				const platform = supportedPlatforms.find(platform => platform.name == searchResult.primaryPlatform);
+
 				searchResultsArr.push(buildHtml(templates.result, {
 					'Logo': `${config.imageServer}/${searchResult.logoPath}?type=jpg`,
 					'Screenshot': `${config.imageServer}/${searchResult.screenshotPath}?type=jpg`,
 					'Is_Extreme': searchResult.tags.some(tag => extremeTags.includes(tag)).toString(),
 					'Link': '/?id=' + searchResult.id,
 					'Title': sanitizeInject(searchResult.title),
+					'Platform_Icon': platform ? buildPlatformIcon(platform) : '',
 				}));
 			}
 
@@ -838,6 +842,7 @@ function buildTable(source, fields) {
 // Build external resource elements
 function buildStyles(...urls) { return urls.map(url => `<link rel="stylesheet" href="${url}">`).join('\n'); }
 function buildScripts(...urls) { return urls.map(url => `<script src="${url}"></script>`).join('\n'); }
+function buildPlatformIcon(platform) { return `<img class="platform" src="/platforms/${platform.icon}" alt="${platform.name}" title="${platform.name}">`; }
 function buildHead(...tags) { return tags.filter(Boolean).join('\n'); }
 function buildMetaRobots(content) { return `<meta name="robots" content="${content}">`; }
 function buildMetaDescription(content) { return `<meta name="description" content="${sanitizeInject(content)}">`; }

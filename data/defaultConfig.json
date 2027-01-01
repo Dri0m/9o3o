@@ -12,6 +12,7 @@
 	"imageServer": "https://infinity.unstable.life/images",
 	"zipServer": "https://download.unstable.life/gib-roms/Games",
 	"legacyServer": "https://archive.org/download/FP90Data/FP90Data.zip/htdocs",
+	"emuServer": "https://download.flashpointarchive.org/9o3o-emu",
 	"pageSize": 500,
 	"updateFrequency": 1440
 }

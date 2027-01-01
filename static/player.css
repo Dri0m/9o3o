@@ -80,12 +80,21 @@ body[data-dragging='true'] {
 	color: #0000;
 }
 
+.game-link {
+	max-width: 100%;
+	margin-top: 12px;
+	overflow-wrap: anywhere;
+}
+
 .actions {
 	margin-top: 12px;
 	display: flex;
 }
 .more-info {
 	margin-right: 6px;
+}
+.fullscreen {
+	margin-left: 6px;
 }
 
 .panel-container {

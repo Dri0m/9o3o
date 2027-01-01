@@ -3,6 +3,7 @@ import { contentType } from 'jsr:@std/media-types@1.1.0';
 import { format } from 'jsr:@std/fmt@1.0.10/bytes';
 import { parseArgs } from 'jsr:@std/cli@1.0.32/parse-args';
 import { LruCache } from 'jsr:@std/cache@0.2.4';
+import { createHash } from 'node:crypto';
 
 // Command-line flags
 const flags = parseArgs(Deno.args, {
@@ -118,13 +119,9 @@ async function serverHandler(request, info) {
 					// Fallback to searchGamesRandom for query/everything filters
 					const search = fp.parseUserSearchInput('').search;
 
-					// Whitelist supported file extensions
-					if (params.get('everything') != 'true') {
-						const supportedFilter = newSubfilter();
-						supportedFilter.whitelist.launchCommand = supportedExts;
-						supportedFilter.matchAny = true;
+					// Whitelist supported entries
+					if (params.get('everything') != 'true')
 						search.filter.subfilters.push(supportedFilter);
-					}
 
 					// Filter NSFW entries if not explicitly specified otherwise
 					if (params.get('nsfw') != 'true') {
@@ -152,8 +149,9 @@ async function serverHandler(request, info) {
 
 			logMessage(`serving game ${id}`);
 
-			// Check if a launch command contains a supported file extension
-			const isSupported = launchCommand => supportedExts.some(ext => launchCommand.toLowerCase().includes(ext));
+			// Check if the platform is supported by name or a launch command contains a supported file extension
+			const isNamedPlatform = supportedPlatforms.some(platform => platform.emu && platform.name == entry.primaryPlatform);
+			const isSupported = launchCommand => isNamedPlatform || supportedExts.some(ext => launchCommand.toLowerCase().includes(ext));
 
 			// Sort game data from latest to oldest
 			const sortedGameData = entry.gameData.toSorted((a, b) => new Date(b.dateAdded).getTime() - new Date(a.dateAdded).getTime());
@@ -217,8 +215,12 @@ async function serverHandler(request, info) {
 				if (!launchCommand.toLowerCase().startsWith('http://'))
 					launchCommand = 'http://' + launchCommand;
 			}
-			else {
-				// Otherwise, remove any prefixes from the launch command
+
+			// Some players need the launch command with its prefixes
+			const rawLaunchCommand = launchCommand;
+
+			if (!params.has('path')) {
+				// Remove any prefixes from the launch command
 				let httpIndex = launchCommand.indexOf('http://');
 				if (httpIndex > 0) {
 					if (launchCommand[httpIndex - 1] == '"')
@@ -263,6 +265,9 @@ async function serverHandler(request, info) {
 				'Legacy_Server': config.legacyServer,
 				'Game_Zip': gameZip,
 				'Launch_Command': sanitizeInject(launchCommand),
+				'Raw_Launch_Command': sanitizeInject(rawLaunchCommand),
+				'Platform': sanitizeInject(entry.primaryPlatform),
+				'Player_Title': sanitizeInject(entry.title),
 				'Extreme_Tags': entryExtremeTags.join(', '),
 				'ID': entry.id,
 				'Direct_Link': directLink.href,
@@ -291,13 +296,9 @@ async function serverHandler(request, info) {
 			const search = fp.parseUserSearchInput('').search;
 			search.limit = config.pageSize;
 
-			// Whitelist supported file extensions
-			if (params.get('everything') != 'true') {
-				const supportedFilter = newSubfilter();
-				supportedFilter.whitelist.launchCommand = supportedExts;
-				supportedFilter.matchAny = true;
+			// Whitelist supported entries
+			if (params.get('everything') != 'true')
 				search.filter.subfilters.push(supportedFilter);
-			}
 
 			// Filter NSFW entries if not explicitly specified otherwise
 			if (params.get('nsfw') != 'true') {
@@ -523,9 +524,33 @@ function initGlobals() {
 		error: Deno.readTextFileSync('templates/error.html'),
 	};
 
-	globalThis.supportedPlatformsStr = Deno.readTextFileSync('data/platforms.json');
-	globalThis.supportedPlatforms = JSON.parse(supportedPlatformsStr);
-	globalThis.supportedExts = supportedPlatforms.reduce((exts, platform) => exts.concat(platform.extensions), []);
+	globalThis.supportedPlatforms = JSON.parse(Deno.readTextFileSync('data/platforms.json'));
+	// Platforms played by a 9o3o-emu player are identified by name, since their file extensions are also used by others
+	const emuPlatforms = supportedPlatforms.filter(platform => platform.emu);
+	for (const platform of emuPlatforms)
+		platform.emu.script = `${config.emuServer}/${platform.emu.script}`;
+
+	globalThis.supportedPlatformsStr = JSON.stringify(supportedPlatforms);
+
+	// Change the URLs of scripts and styles whenever they or the platforms change, since browsers keep the old ones for hours
+	const version = createHash('sha256').update(supportedPlatformsStr);
+	for (const name of [...Deno.readDirSync('static')].map(file => file.name).filter(name => /\.(js|css)$/.test(name)).sort())
+		version.update(Deno.readFileSync(`static/${name}`));
+	globalThis.staticVersion = version.digest('hex').substring(0, 10);
+
+	globalThis.supportedExts = supportedPlatforms.filter(platform => !platform.emu).flatMap(platform => platform.extensions);
+
+	// Build search filter for supported entries
+	globalThis.supportedFilter = newSubfilter();
+	supportedFilter.whitelist.launchCommand = supportedExts;
+	supportedFilter.matchAny = true;
+	for (const platform of emuPlatforms) {
+		// These can only be played if they have a zip
+		const platformFilter = newSubfilter();
+		platformFilter.exactWhitelist.platforms = [platform.name];
+		platformFilter.higherThan.gameData = 0;
+		supportedFilter.subfilters.push(platformFilter);
+	}
 
 	globalThis.extremeTags = JSON.parse(Deno.readTextFileSync('data/extreme.json'));
 	globalThis.entryFields = JSON.parse(Deno.readTextFileSync('data/fields.json'));
@@ -576,14 +601,11 @@ async function cacheRandomIds() {
 	logMessage('caching game UUIDs...');
 	const start = performance.now();
 
-	// SFW: supported extensions + extreme tags blacklisted
+	// SFW: supported entries + extreme tags blacklisted
 	const sfwSearch = fp.parseUserSearchInput('').search;
 	sfwSearch.slim = true;
 	sfwSearch.limit = 999999999;
-	const sfwExtFilter = newSubfilter();
-	sfwExtFilter.whitelist.launchCommand = supportedExts;
-	sfwExtFilter.matchAny = true;
-	sfwSearch.filter.subfilters.push(sfwExtFilter);
+	sfwSearch.filter.subfilters.push(supportedFilter);
 	const sfwTagFilter = newSubfilter();
 	sfwTagFilter.exactBlacklist.tags = extremeTags;
 	sfwTagFilter.matchAny = true;
@@ -591,14 +613,11 @@ async function cacheRandomIds() {
 	const sfwResults = await fp.searchGames(sfwSearch);
 	globalThis.randomIdsSfw = sfwResults.map(g => g.id);
 
-	// All: supported extensions, no NSFW filtering
+	// All: supported entries, no NSFW filtering
 	const allSearch = fp.parseUserSearchInput('').search;
 	allSearch.slim = true;
 	allSearch.limit = 999999999;
-	const allExtFilter = newSubfilter();
-	allExtFilter.whitelist.launchCommand = supportedExts;
-	allExtFilter.matchAny = true;
-	allSearch.filter.subfilters.push(allExtFilter);
+	allSearch.filter.subfilters.push(supportedFilter);
 	const allResults = await fp.searchGames(allSearch);
 	globalThis.randomIdsAll = allResults.map(g => g.id);
 
@@ -840,8 +859,8 @@ function buildTable(source, fields) {
 };
 
 // Build external resource elements
-function buildStyles(...urls) { return urls.map(url => `<link rel="stylesheet" href="${url}">`).join('\n'); }
-function buildScripts(...urls) { return urls.map(url => `<script src="${url}"></script>`).join('\n'); }
+function buildStyles(...urls) { return urls.map(url => `<link rel="stylesheet" href="${url}?v=${staticVersion}">`).join('\n'); }
+function buildScripts(...urls) { return urls.map(url => `<script src="${url}?v=${staticVersion}"></script>`).join('\n'); }
 function buildPlatformIcon(platform) { return `<img class="platform" src="/platforms/${platform.icon}" alt="${platform.name}" title="${platform.name}">`; }
 function buildHead(...tags) { return tags.filter(Boolean).join('\n'); }
 function buildMetaRobots(content) { return `<meta name="robots" content="${content}">`; }

@@ -1,10 +1,13 @@
 let entryData, gameZipData;
 let zipServerOrigin, legacyServerOrigin;
 let supportedPlatforms, supportedExts;
-let playerName;
+let playerName, emu;
 
 // Query strings
 const params = new URL(location).searchParams;
+
+// Version of this script, which also applies to the platforms
+const staticVersion = new URL(document.currentScript.src).search;
 
 // Copy of unmodified fetch method
 const _fetch = window.fetch;
@@ -242,6 +245,71 @@ const players = {
 	}
 };
 
+// Initialize a player of the 9o3o-emu family, which all share the same interface
+async function initEmu(container) {
+	await loadScript(emu.script, container);
+
+	// Use custom player width/height if supplied
+	const [width, height] = ['width', 'height'].map(param => {
+		const value = parseInt(params.get(param), 10);
+		return value > 1 ? value : undefined;
+	});
+
+	// Add player to page and use 960x600 until it reports the dimensions of the game, since not all entries specify them
+	const element = document.createElement('div');
+	element.className = 'player';
+	container.append(element);
+	initSizer(container, width ?? 960, height ?? 600);
+
+	const fullscreen = document.querySelector('.fullscreen');
+
+	const player = window.emu9o3o[emu.name].create(element, {
+		// The player shows the progress of the download, and any error it ends with
+		zip: progress => loadGameZip(event => progress(event.loaded, event.total)),
+		launch: entryData.rawLaunchCommand,
+		id: entryData.id,
+		title: entryData.title,
+		width,
+		height,
+		// Games without dimensions of their own may report zero
+		onsize: (width, height) => { if (width > 0 && height > 0) initSizer(container, width, height); },
+		onlink: showGameLink,
+		onerror: text => {
+			console.error(text);
+
+			// The player shows its own errors, unless it could not be loaded completely
+			if (!element.hasChildNodes()) {
+				container.textContent = `Failed to load ${playerName}.`;
+				container.style.maxWidth = '';
+				container.classList.add('loading');
+				fullscreen.classList.add('hidden');
+			}
+		},
+	});
+
+	fullscreen.addEventListener('click', () => player.requestFullscreen());
+	fullscreen.classList.remove('hidden');
+}
+
+// Show a link that the game wants to open below the player
+function showGameLink(url) {
+	if (!/^https?:\/\//i.test(url)) return;
+
+	let gameLink = document.querySelector('.game-link');
+	if (!gameLink) {
+		gameLink = document.createElement('div');
+		gameLink.className = 'game-link';
+		document.querySelector('.actions').before(gameLink);
+	}
+
+	const link = document.createElement('a');
+	link.href = url;
+	link.target = '_blank';
+	link.rel = 'noopener noreferrer';
+	link.textContent = url;
+	gameLink.replaceChildren('The game wants to open: ', link);
+}
+
 // Keep fullscreen players centered at the intended aspect ratio
 function initFullscreenFit(player, width, height) {
 	const ratio = width / height;
@@ -310,23 +378,65 @@ async function redirect(request) {
 	return { old: oldUrl, new: newUrl };
 };
 
+// Download the zip of the entry and show its files in the panel
+async function loadGameZip(onProgress) {
+	// Fetch zip and load JSZip script to interpret it
+	const [gameZip] = await Promise.all([
+		new Promise(resolve => {
+			const xhr = new XMLHttpRequest();
+			xhr.responseType = emu ? 'arraybuffer' : 'blob';
+
+			xhr.addEventListener('progress', onProgress);
+			xhr.addEventListener('load', () => resolve(xhr.response));
+			xhr.addEventListener('error', () => resolve(null));
+
+			xhr.open('GET', entryData.gameZip);
+			xhr.send();
+		}),
+		loadScript('/jszip.min.js')
+	]);
+
+	if (!gameZip)
+		throw new Error('Failed to download game data.');
+
+	// Open zip through JSZip
+	try {
+		gameZipData = await new JSZip().loadAsync(gameZip);
+		initFileViewer();
+	}
+	catch (error) {
+		console.error(error);
+		throw new Error('Failed to open game data.');
+	}
+
+	// Don't keep a zip that will be handed to the player
+	if (emu) gameZipData = null;
+	return gameZip;
+}
+
 // Start the player
 async function initPlayer(container) {
 	// Retrieve entry/platform information
 	entryData = container.dataset;
-	supportedPlatforms = await (await fetch('/platforms')).json();
-	supportedExts = supportedPlatforms.reduce((exts, platform) => exts.concat(platform.extensions), []);
+	supportedPlatforms = await (await fetch('/platforms' + staticVersion)).json();
+
+	// Some platforms are identified by name, and their file extensions only count for their own entries
+	const namedPlatform = supportedPlatforms.find(platform => platform.emu && platform.name == entryData.platform);
+	const extPlatforms = supportedPlatforms.filter(platform => !platform.emu);
+	supportedExts = [...extPlatforms, namedPlatform ?? []].flat().flatMap(platform => platform.extensions);
 
 	let invalidLaunchCommand = entryData.launchCommand == '';
 	const launchCommandLower = entryData.launchCommand.toLowerCase();
 
-	// Identify player from launch command
+	// Identify player from platform name or launch command
 	if (!invalidLaunchCommand) {
-		const platform = supportedPlatforms.find(platform => platform.extensions.some(ext => launchCommandLower.includes(ext)));
+		const extPlatform = extPlatforms.find(platform => platform.extensions.some(ext => launchCommandLower.includes(ext)));
+		// A file chosen from the zip may belong to another platform than the entry itself
+		const platform = params.has('path') ? extPlatform ?? namedPlatform : namedPlatform ?? extPlatform;
 		if (!platform)
 			invalidLaunchCommand = true;
 		else
-			playerName = platform.player;
+			({ player: playerName, emu } = platform);
 	}
 
 	legacyServerOrigin = new URL(entryData.legacyServer).origin;
@@ -350,7 +460,16 @@ async function initPlayer(container) {
 		});
 	}
 
-	if (entryData.gameZip != '') {
+	if (emu) {
+		// Legacy entries have nothing to hand to the player
+		if (entryData.gameZip == '') {
+			message.textContent = `This entry has no game data.\n\n${entryData.platform} entries can only be played if they have been zipped.`;
+			return;
+		}
+
+		// Otherwise, the player shows its own start screen while the zip is downloaded
+	}
+	else if (entryData.gameZip != '') {
 		zipServerOrigin = new URL(entryData.gameZip).origin;
 
 		const launchCommandText = document.createElement('span');
@@ -369,38 +488,14 @@ async function initPlayer(container) {
 		const percentageText = document.createTextNode('0');
 		message.append('Loading ', launchCommandText, ' from ', gameZipText, '\n\n', percentageText, '%');
 
-		// Fetch zip and load JSZip script to interpret it
-		const [gameZip] = await Promise.all([
-			new Promise(resolve => {
-				const xhr = new XMLHttpRequest();
-				xhr.responseType = 'blob';
-
-				xhr.addEventListener('progress', event => {
-					// Update loading percentage
-					percentageText.nodeValue = Math.round(event.loaded / event.total * 100);
-				});
-				xhr.addEventListener('load', () => resolve(xhr.response));
-				xhr.addEventListener('error', () => resolve(null));
-
-				xhr.open('GET', entryData.gameZip);
-				xhr.send();
-			}),
-			loadScript('/jszip.min.js')
-		]);
-
-		if (!gameZip) {
-			message.textContent = 'Failed to download game data.';
-			return;
-		}
-
-		// Open zip through JSZip
 		try {
-			gameZipData = await new JSZip().loadAsync(gameZip);
-			initFileViewer();
+			await loadGameZip(event => {
+				// Update loading percentage
+				percentageText.nodeValue = Math.round(event.loaded / event.total * 100);
+			});
 		}
 		catch (error) {
-			console.error(error);
-			message.textContent = 'Failed to open game data.';
+			message.textContent = error.message;
 			return;
 		}
 	}
@@ -432,7 +527,7 @@ async function initPlayer(container) {
 	container.textContent = '';
 
 	// Add player to page and activate redirector
-	players[playerName](container);
+	(emu ? initEmu : players[playerName])(container);
 }
 
 // Show entry files in the panel if zip is loaded
@@ -487,12 +582,12 @@ function initFileViewer() {
 async function initSizer(container, width, height) {
 	container.style.setProperty('--player-aspect-ratio', `${width} / ${height}`);
 
-	// Create sizer element
-	const sizer = document.createElement('div');
-	sizer.className = 'sizer';
-
-	// Add sizer to page
-	container.append(sizer);
+	// Create sizer element and add it to page, unless the player is only changing its size
+	if (!container.querySelector('.sizer')) {
+		const sizer = document.createElement('div');
+		sizer.className = 'sizer';
+		container.append(sizer);
+	}
 
 	// Prevent player from exceeding width of content and activate sizer
 	container.style.maxWidth = width + 'px';
@@ -553,6 +648,9 @@ function loadScript(url, container = null) {
 		if (container) container.textContent = '';
 		resolve();
 	}));
+	script.addEventListener('error', () => {
+		if (container) container.textContent = `Failed to load ${playerName}.`;
+	});
 	script.src = url;
 	document.head.append(script);
 

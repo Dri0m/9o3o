@@ -1,6 +1,6 @@
 let entryData, gameZipData;
 let zipServerOrigin, legacyServerOrigin;
-let supportedPlatforms, supportedExts;
+let supportedPlatforms, filePlatforms;
 let playerName, emu;
 
 // Query strings
@@ -549,6 +549,14 @@ async function loadGameZip(onProgress) {
 	return gameZip;
 }
 
+// Check if a launch command or path contains one of the file extensions of a platform
+// Exact extensions have to be at the end of a file name, since they are also found elsewhere (e.g. .spl in www.splashworks.com)
+function hasExtension(platform, text) {
+	text = text.toLowerCase();
+	return platform.extensions.some(ext => text.includes(ext))
+		|| (platform.exactExtensions ?? []).some(ext => text.split(ext).slice(1).some(rest => !/^[a-z\d]/.test(rest)));
+}
+
 // Start the player
 async function initPlayer(container) {
 	// Retrieve entry/platform information
@@ -558,14 +566,13 @@ async function initPlayer(container) {
 	// Some platforms are identified by name, and their file extensions only count for their own entries
 	const namedPlatform = supportedPlatforms.find(platform => platform.emu && platform.name == entryData.platform);
 	const extPlatforms = supportedPlatforms.filter(platform => !platform.emu);
-	supportedExts = [...extPlatforms, namedPlatform ?? []].flat().flatMap(platform => platform.extensions);
+	filePlatforms = [...extPlatforms, namedPlatform ?? []].flat();
 
 	let invalidLaunchCommand = entryData.launchCommand == '';
-	const launchCommandLower = entryData.launchCommand.toLowerCase();
 
 	// Identify player from platform name or launch command
 	if (!invalidLaunchCommand) {
-		const extPlatform = extPlatforms.find(platform => platform.extensions.some(ext => launchCommandLower.includes(ext)));
+		const extPlatform = extPlatforms.find(platform => hasExtension(platform, entryData.launchCommand));
 		// A file chosen from the zip may belong to another platform than the entry itself
 		const platform = params.has('path') ? extPlatform ?? namedPlatform : namedPlatform ?? extPlatform;
 		if (!platform)
@@ -680,7 +687,6 @@ function initFileViewer() {
 		const file = gameZipData.files[path];
 		if (!path.startsWith('content/') || !file || file.dir) continue;
 		const shortPath = path.substring('content/'.length);
-		const pathLower = shortPath.toLowerCase();
 
 		// Create table row
 		const tableRow = document.createElement('div');
@@ -688,7 +694,7 @@ function initFileViewer() {
 
 		// Create path text
 		let tablePath;
-		if (supportedExts.some(ext => pathLower.includes(ext))) {
+		if (filePlatforms.some(platform => hasExtension(platform, shortPath))) {
 			// Make path a direct link if file is supported
 			tablePath = document.createElement('a');
 			const pathUrl = new URL(location.origin);

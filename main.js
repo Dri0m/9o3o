@@ -4,7 +4,7 @@ import { format } from 'jsr:@std/fmt@1.0.10/bytes';
 import { parseArgs } from 'jsr:@std/cli@1.0.32/parse-args';
 import { LruCache } from 'jsr:@std/cache@0.2.4';
 import { createHash } from 'node:crypto';
-import { initReports, serveReports } from './reports.js';
+import { getClientAddress, initReports, serveReports } from './reports.js';
 
 // Command-line flags
 const flags = parseArgs(Deno.args, {
@@ -57,7 +57,7 @@ async function serverHandler(request, info) {
 	const params = requestUrl.searchParams;
 
 	// Log the request path, query string, IP and user agent
-	logMessage(`${info.remoteAddr.hostname} (${request.headers.get('User-Agent') ?? ''}): served /${requestPath}${requestUrl.search ? ' ' + decodeURIComponent(requestUrl.search) : ''}`);
+	logMessage(`${getClientAddress(request, info)} (${request.headers.get('User-Agent') ?? ''}): served /${requestPath}${requestUrl.search ? ' ' + decodeURIComponent(requestUrl.search) : ''}`);
 	const idExp = /^[a-z\d]{8}-[a-z\d]{4}-[a-z\d]{4}-[a-z\d]{4}-[a-z\d]{12}$/;
 	switch (requestPath) {
 		case '': {

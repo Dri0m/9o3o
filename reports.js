@@ -162,16 +162,20 @@ export async function serveReports(endpoint, requestUrl, request, info) {
 	return respond(204);
 }
 
-// Get the address of the visitor, or its network if it is IPv6
-function getAddress(request, info) {
+// Get the address of the visitor, accounting for trusted proxies
+export function getClientAddress(request, info) {
 	let address = info.remoteAddr.hostname;
 	if (config.trustedProxies > 0) {
 		// Each proxy appends the address it was contacted from, so anything further to the left could be made up
 		const forwarded = (request.headers.get('X-Forwarded-For') ?? '').split(',').map(value => value.trim());
 		address = forwarded.at(-config.trustedProxies) || address;
 	}
-	address = address.replace(/^::ffff:(?=[\d.]+$)/i, '');
+	return address.replace(/^::ffff:(?=[\d.]+$)/i, '');
+}
 
+// Get the address of the visitor, or its network if it is IPv6
+function getAddress(request, info) {
+	let address = getClientAddress(request, info);
 	if (address.includes(':')) {
 		const [start, end] = address.toLowerCase().split('::').map(part => part.split(':').filter(Boolean));
 		const groups = end ? [...start, ...Array(Math.max(0, 8 - start.length - end.length)).fill('0'), ...end] : start;

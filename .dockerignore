@@ -15,4 +15,5 @@ Dockerfile*
 .dockerignore
 config.json
 backend/
+error-reports/
 data/lastUpdated.txt

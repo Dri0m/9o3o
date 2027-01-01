@@ -40,7 +40,8 @@
 		"player": "9o3o-emu-unity-web-player",
 		"emu": {
 			"name": "unity-web-player",
-			"script": "unity-web-player/latest/unity-web-player.js"
+			"script": "unity-web-player/latest/unity-web-player.js",
+			"reports": true
 		},
 		"extensions": [
 			".unity3d",

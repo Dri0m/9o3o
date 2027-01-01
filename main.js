@@ -451,9 +451,7 @@ async function serverHandler(request, info) {
 				'Head': '',
 				'Styles': buildStyles('/faq.css'),
 				'Scripts': '',
-				'Content': buildHtml(templates.faq, {
-					'Reports': config.reportFolder ? buildHtml(templates.reports, { 'Deletion': config.reportMaxDays ? `Reports are deleted after about ${config.reportMaxDays} days.` : '' }) : '',
-				}),
+				'Content': buildHtml(templates.faq),
 				'Random_Link': randomLink,
 				'Random_Link_NSFW': randomLinkNsfw,
 				'Last_Update': lastUpdate,
@@ -537,7 +535,6 @@ function initGlobals() {
 		result: Deno.readTextFileSync('templates/result.html'),
 		tag: Deno.readTextFileSync('templates/tag.html'),
 		faq: Deno.readTextFileSync('templates/faq.html'),
-		reports: Deno.readTextFileSync('templates/reports.html'),
 		error: Deno.readTextFileSync('templates/error.html'),
 	};
 

@@ -4,6 +4,7 @@ import { format } from 'jsr:@std/fmt@1.0.10/bytes';
 import { parseArgs } from 'jsr:@std/cli@1.0.32/parse-args';
 import { LruCache } from 'jsr:@std/cache@0.2.4';
 import { createHash } from 'node:crypto';
+import { initReports, serveReports } from './reports.js';
 
 // Command-line flags
 const flags = parseArgs(Deno.args, {
@@ -17,6 +18,7 @@ const cacheSize = 1000
 // Initialize stuff
 initGlobals();
 await initDatabase();
+initReports();
 initServer();
 
 // Handle requests
@@ -37,6 +39,10 @@ async function serverHandler(request, info) {
 
 	// Get pathname of request URL with beginning and trailing slashes removed
 	const requestPath = requestUrl.pathname.replace(/^[/]+(.*?)[/]*$/, '$1');
+
+	// Receive error reports, which are anonymous and therefore not logged
+	if (config.reportFolder && ['report-token', 'report'].includes(requestPath))
+		return await serveReports(requestPath, requestUrl, request, info);
 
 	// Initialize random links
 	let [randomLink, randomLinkNsfw] = ['/', '/?nsfw=true'];
@@ -445,7 +451,9 @@ async function serverHandler(request, info) {
 				'Head': '',
 				'Styles': buildStyles('/faq.css'),
 				'Scripts': '',
-				'Content': templates.faq,
+				'Content': buildHtml(templates.faq, {
+					'Reports': config.reportFolder ? buildHtml(templates.reports, { 'Deletion': config.reportMaxDays ? `Reports are deleted after about ${config.reportMaxDays} days.` : '' }) : '',
+				}),
 				'Random_Link': randomLink,
 				'Random_Link_NSFW': randomLinkNsfw,
 				'Last_Update': lastUpdate,
@@ -521,6 +529,7 @@ function initGlobals() {
 		result: Deno.readTextFileSync('templates/result.html'),
 		tag: Deno.readTextFileSync('templates/tag.html'),
 		faq: Deno.readTextFileSync('templates/faq.html'),
+		reports: Deno.readTextFileSync('templates/reports.html'),
 		error: Deno.readTextFileSync('templates/error.html'),
 	};
 
@@ -529,6 +538,12 @@ function initGlobals() {
 	const emuPlatforms = supportedPlatforms.filter(platform => platform.emu);
 	for (const platform of emuPlatforms)
 		platform.emu.script = `${config.emuServer}/${platform.emu.script}`;
+
+	// Only ask players for error reports if there is a place to store them, and tell the page how large they can be
+	for (const { emu } of emuPlatforms.filter(platform => platform.emu.reports)) {
+		if (config.reportFolder) emu.reports = { maxSize: config.reportMaxKilobytes * 1024 };
+		else delete emu.reports;
+	}
 
 	globalThis.supportedPlatformsStr = JSON.stringify(supportedPlatforms);
 

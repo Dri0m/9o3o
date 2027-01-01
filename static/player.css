@@ -89,12 +89,20 @@ body[data-dragging='true'] {
 .actions {
 	margin-top: 12px;
 	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
 }
 .more-info {
 	margin-right: 6px;
 }
-.fullscreen {
+.fullscreen, .report, .report-choice {
 	margin-left: 6px;
+}
+.report-choice {
+	text-align: center;
+}
+.report-choice .button {
+	white-space: nowrap;
 }
 
 .panel-container {

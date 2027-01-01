@@ -263,6 +263,9 @@ async function initEmu(container) {
 
 	const fullscreen = document.querySelector('.fullscreen');
 
+	// Collect error reports, but not for files that weren't meant to be launched
+	const reports = emu.reports && !params.has('path') ? initReports() : null;
+
 	const player = window.emu9o3o[emu.name].create(element, {
 		// The player shows the progress of the download, and any error it ends with
 		zip: progress => loadGameZip(event => progress(event.loaded, event.total)),
@@ -283,12 +286,144 @@ async function initEmu(container) {
 				container.style.maxWidth = '';
 				container.classList.add('loading');
 				fullscreen.classList.add('hidden');
+				document.querySelector('.report').classList.add('hidden');
 			}
 		},
+		onreport: reports?.receive,
 	});
+	reports?.showButton(player);
 
 	fullscreen.addEventListener('click', () => player.requestFullscreen());
 	fullscreen.classList.remove('hidden');
+}
+
+// Collect error reports from a player and send them to the server
+// The server accepts one automatic report and one from the visitor per entry and day
+function initReports() {
+	const automatic = initReportSender('automatic');
+	const manual = initReportSender('manual');
+	const button = document.querySelector('.report');
+	const choice = document.querySelector('.report-choice');
+	let seen = !document.hidden;
+
+	const showChoice = show => {
+		choice.classList.toggle('hidden', !show);
+		button.classList.toggle('hidden', show);
+	};
+
+	// Automatic reports are sent when the page is left, but never if the visitor hasn't even seen it
+	const leave = () => { if (seen) automatic.send(); };
+	window.addEventListener('pagehide', leave);
+	document.addEventListener('visibilitychange', () => {
+		if (!document.hidden) seen = true;
+		// Give the player a moment to hand over its latest report
+		else setTimeout(() => { if (document.hidden) leave(); }, 1000);
+	});
+
+	// Send the report once the visitor has chosen what is wrong
+	for (const option of choice.querySelectorAll('.button'))
+		option.addEventListener('click', async () => {
+			const report = manual.report;
+			showChoice(false);
+			if (!option.dataset.problem || !report) {
+				manual.report = null;
+				return;
+			}
+
+			button.textContent = '[Reporting...]';
+			button.classList.remove('button');
+			report.problem = option.dataset.problem;
+			await manual.prepare(report);
+			button.textContent = `[${await manual.send()}]`;
+		});
+
+	return {
+		// Called by the player with its latest report, or null if the visitor has turned off reports
+		// Returns false if no more are needed
+		receive: (report, now) => {
+			if (!report) {
+				automatic.report = manual.report = null;
+				showChoice(false);
+			}
+			else if (report.reason == 'visitor')
+				manual.report = report;
+			else if (!automatic.status) {
+				automatic.report = report;
+				// Anything that isn't urgent can wait, since there may be more to come or the visitor may still turn off reports
+				automatic.prepare(report).then(() => { if (now || document.hidden) leave(); });
+			}
+			return !automatic.status || !manual.status;
+		},
+		showButton: player => {
+			// Older builds of the player don't support reports
+			if (!player.report) return;
+			button.addEventListener('click', async () => {
+				if (manual.status) return;
+				const isOn = await player.report() && manual.report;
+				button.textContent = isOn ? '[Report broken game]' : '[Reports are turned off]';
+				if (isOn) showChoice(true);
+			});
+			button.classList.remove('hidden');
+		},
+	};
+}
+
+// Prepare and send a report of one kind
+function initReportSender(kind) {
+	// Browsers refuse to send more than 64 KB while the page is being left
+	const maxLeaving = 60 * 1024;
+	const maxPacked = kind == 'automatic' ? Math.min(emu.reports.maxSize, maxLeaving) : emu.reports.maxSize;
+	const maxUnpacked = maxPacked * 6;
+	let packed, token, tokenTime;
+	let queue = Promise.resolve();
+
+	const pack = async report => {
+		const json = new Blob([JSON.stringify(report)]);
+		const gzip = await new Response(json.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+		if (!report.input || (gzip.size <= maxPacked && json.size <= maxUnpacked)) return gzip;
+
+		// If the report is too large, leave out mouse movements, then the entire input
+		const input = report.input.replace(/(^|;)[\d.]+:move [^;]*/g, '').replace(/^;/, '');
+		return await pack({ ...report, input: input.length < report.input.length ? input : '' });
+	};
+	const getStatus = response => response.ok ? 'Reported' : response.status == 429 ? 'Already reported today' : 'Report failed';
+
+	const sender = {
+		// The latest report, or null if the visitor doesn't want to send it
+		report: null,
+		// What became of it, no more reports are sent once this is set
+		status: '',
+		// Compress the report and get a token for it, since there is no time for that when the page is left
+		prepare: report => queue = queue.then(async () => {
+			if (sender.status || !sender.report) return;
+			report.game.zip = entryData.gameZip.split('/').pop();
+			packed = await pack(report);
+
+			// Tokens are only valid for two hours
+			if (token && Date.now() - tokenTime < 3600000) return;
+			try {
+				const response = await _fetch('/report-token', { method: 'POST', body: JSON.stringify({ emu: playerName, id: entryData.id, kind }) });
+				if (!response.ok) {
+					sender.status = getStatus(response);
+					return;
+				}
+				({ token } = await response.json());
+				tokenTime = Date.now();
+			}
+			catch { sender.status = 'Report failed'; }
+		}),
+		send: async () => {
+			if (sender.status || !sender.report || !packed || !token) return sender.status;
+			sender.status = 'Reported';
+			try {
+				// The page may be closed while sending
+				sender.status = getStatus(await _fetch('/report', { method: 'POST', headers: { 'X-Report-Token': token }, body: packed, keepalive: packed.size <= maxLeaving }));
+			}
+			catch { sender.status = 'Report failed'; }
+			return sender.status;
+		},
+	};
+	return sender;
 }
 
 // Show a link that the game wants to open below the player

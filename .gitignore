@@ -1,5 +1,6 @@
 config.json
 server.log
+error-reports/
 data/flashpoint.sqlite
 data/flashpoint.sqlite-shm
 data/flashpoint.sqlite-wal
